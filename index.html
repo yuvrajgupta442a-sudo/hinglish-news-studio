@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hinglish News Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f3ed;color:#202a29;font:16px/1.55 system-ui,sans-serif}main{max-width:1150px;margin:48px auto;padding:0 24px}.eyebrow{font-size:12px;letter-spacing:.18em;font-weight:750;color:#17695d}h1{font:700 clamp(36px,6vw,68px)/1.08 Georgia,serif;letter-spacing:-.05em;margin:10px 0}p{margin:8px 0 20px;color:#53615c}.rule{height:3px;background:#263d37;margin:28px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.card{background:#fffefa;border:1px solid #d8d8ce;border-radius:16px;padding:22px;min-width:0}h2{font:700 26px Georgia,serif;margin:0 0 12px}textarea,.result{width:100%;height:330px;resize:vertical;border:1px solid #d2d6cd;border-radius:10px;padding:15px;background:#fff;font:16px/1.6 system-ui,sans-serif;color:inherit;white-space:pre-wrap;overflow:auto}button,select{font:inherit;border:1px solid #c4cbc1;border-radius:9px;padding:10px 16px;background:white;color:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:wait}.primary{background:#17695d;color:white;border-color:#17695d;font-weight:650}.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:20px 0}.muted,#status{font-size:13px;color:#53615c}.foot{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px}.result:empty:before{content:'Your Hinglish article will appear here.';color:#77827c}label{font-weight:600} @media(max-width:720px){.grid{grid-template-columns:1fr}main{margin:24px auto}}
+</style>
+<main>
+<div class="eyebrow">NEWSROOM TOOLS / LANGUAGE</div>
+<h1>Hinglish News Studio</h1>
+<p>Turn English news into easy, everyday Hinglish in Roman script.</p>
+<div class="rule"></div>
+<section class="card" style="margin-bottom:20px">
+<div class="eyebrow">PDF UPLOAD</div><h2>Convert an entire newspaper</h2>
+<p>Upload a text or scanned PDF up to 30 MB. Pages are converted in order using Gemini.</p>
+<div class="toolbar"><input type="file" id="pdf" accept=".pdf,application/pdf"><button class="primary" id="pdfConvert">Convert entire PDF</button><button id="resume" hidden>Resume</button></div>
+<progress id="progress" value="0" max="1" style="width:100%" hidden></progress>
+<div id="pdfStatus" role="status" class="muted">Each page uses a Gemini request and counts toward your quota.</div>
+</section>
+<div class="grid">
+<section class="card"><div class="eyebrow">01 / SOURCE</div><h2>English article</h2>
+<textarea id="source" maxlength="20000" placeholder="Paste your newspaper article here..."></textarea>
+<div class="foot"><button id="sample">Load sample</button><span class="muted" id="count">0 / 20,000</span></div></section>
+<section class="card"><div class="eyebrow">02 / OUTPUT</div><h2>Hinglish result</h2>
+<div class="result" id="result" aria-live="polite"></div>
+<div class="foot"><button id="copy" disabled>Copy text</button><button id="save" disabled>Download .txt</button></div></section>
+</div>
+<div class="toolbar"><label for="style">Language mix</label><select id="style"><option>Balanced</option><option>English-heavy</option><option>Hindi-heavy</option></select><button class="primary" id="convert">Convert to Hinglish</button></div>
+<div id="status" role="status">Conversion sends the article to the Gemini API.</div>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+function count(){el('count').textContent=el('source').value.length.toLocaleString()+' / 20,000'}
+el('source').addEventListener('input',count);
+el('sample').onclick=()=>{el('source').value='The city council announced a new public transport plan on Monday. Officials said 50 electric buses would begin operating next month. The project is expected to reduce traffic congestion.';count()};
+el('convert').onclick=async()=>{
+ if(!el('source').value.trim()){el('status').textContent='Paste an English article first.';return}
+ el('convert').disabled=true;el('status').textContent='Converting...';
+ try{const r=await fetch('/convert',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({article:el('source').value,style:el('style').value})});const data=await r.json();if(!r.ok)throw Error(data.error||'Conversion failed');el('result').textContent=data.translation;el('copy').disabled=false;el('save').disabled=false;el('status').textContent='Done. Review the wording and facts before publishing.'}
+ catch(e){el('status').textContent=e.message}finally{el('convert').disabled=false}
+};
+el('copy').onclick=async()=>{try{await navigator.clipboard.writeText(el('result').textContent);el('status').textContent='Copied.'}catch{el('status').textContent='Copy unavailable. Select the output text to copy it.'}};
+el('save').onclick=()=>{let url=URL.createObjectURL(new Blob([el('result').textContent],{type:'text/plain'}));let a=document.createElement('a');a.href=url;a.download='hinglish-news.txt';a.click();URL.revokeObjectURL(url)};
+
+let jobId=null;
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function pollPdf(){
+ el('pdfConvert').disabled=true;el('convert').disabled=true;el('resume').hidden=true;
+ el('progress').hidden=false;
+ try{
+  while(true){
+   const r=await fetch('/jobs/'+jobId);const d=await r.json();
+   if(!r.ok)throw Error(d.error||'Could not read job');
+   el('progress').max=d.total||1;el('progress').value=d.done;
+   el('pdfStatus').textContent=d.done+' / '+d.total+' pages converted';
+   el('result').textContent=d.translation;
+   el('copy').disabled=!d.translation;el('save').disabled=!d.translation;
+   if(d.state==='complete'){el('pdfStatus').textContent='PDF conversion complete. Review all pages before publishing.';break}
+   if(d.state==='error'){el('pdfStatus').textContent=d.error+' Completed pages remain available to download.';el('resume').hidden=false;break}
+   await delay(1500);
+  }
+ }catch(e){el('pdfStatus').textContent=e.message+' You can try resuming status.';el('resume').hidden=false}
+ finally{el('pdfConvert').disabled=false;el('convert').disabled=false}
+}
+el('pdfConvert').onclick=async()=>{
+ const file=el('pdf').files[0];
+ if(!file||file.size>30*1024*1024){el('pdfStatus').textContent='Select a PDF of at most 30 MB.';return}
+ el('pdfConvert').disabled=true;el('pdfStatus').textContent='Uploading PDF...';
+ try{
+  const r=await fetch('/pdf',{method:'POST',headers:{'Content-Type':'application/pdf','X-Style':el('style').value},body:file});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Upload failed');
+  jobId=d.id;await pollPdf();
+ }catch(e){el('pdfStatus').textContent=e.message}
+ finally{el('pdfConvert').disabled=false}
+};
+el('resume').onclick=async()=>{
+ el('resume').disabled=true;
+ try{
+  const r=await fetch('/resume/'+jobId,{method:'POST'});
+  if(!r.ok){const d=await r.json();if(d.error!=='This job cannot be resumed.')throw Error(d.error)}
+  await pollPdf();
+ }catch(e){el('pdfStatus').textContent=e.message}
+ finally{el('resume').disabled=false}
+};
+</script></html>
